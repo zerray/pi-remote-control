@@ -77,6 +77,29 @@ describe("central Push Gateway HTTP contract", () => {
     }
   });
 
+  it("requires a provision token when configured", async () => {
+    const service: PushGatewayService = {
+      createRoute: vi.fn(async () => ({ routeId: "route_1", routeToken: "route_token", managementToken: "management_token" })),
+      updateRoute: vi.fn(), revokeRoute: vi.fn(), notifySettlement: vi.fn(),
+    };
+    const server = await startPushGatewayServer({ bindAddress: "127.0.0.1:0", service, provisionToken: "gateway_provision_token" });
+    try {
+      const baseUrl = `http://${server.address}`;
+      const request = (authorization?: string) => fetch(`${baseUrl}/v1/routes`, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...(authorization ? { authorization } : {}) },
+        body: JSON.stringify({ apnsDeviceToken: "01abff", daemonDeviceId: "dev_opaque", environment: "development" }),
+      });
+      expect((await request()).status).toBe(401);
+      expect((await request("Bearer wrong_token")).status).toBe(401);
+      expect(service.createRoute).not.toHaveBeenCalled();
+      expect((await request("Bearer gateway_provision_token")).status).toBe(201);
+      expect(service.createRoute).toHaveBeenCalledOnce();
+    } finally {
+      await server.close();
+    }
+  });
+
   it("rejects invalid APNs tokens and missing route bearer capabilities", async () => {
     const service: PushGatewayService = {
       createRoute: vi.fn(), updateRoute: vi.fn(), revokeRoute: vi.fn(), notifySettlement: vi.fn(),

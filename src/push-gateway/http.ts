@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { APNsProviderError } from "./apns.js";
@@ -57,6 +58,7 @@ export function describePushGatewayError(error: unknown): PushGatewayErrorEvent 
 export async function startPushGatewayServer(options: {
   bindAddress: string;
   service: PushGatewayService;
+  provisionToken?: string;
   maxRouteCreationsPerHour?: number;
   reportError?: (event: PushGatewayErrorEvent) => void;
 }): Promise<PushGatewayServer> {
@@ -77,7 +79,7 @@ export async function startPushGatewayServer(options: {
   };
   const reportError = options.reportError ?? ((event: PushGatewayErrorEvent) => console.error(JSON.stringify(event)));
   const server = createServer((request, response) => {
-    void handleRequest(request, response, options.service, allowRouteCreation).catch((error: unknown) => {
+    void handleRequest(request, response, options.service, allowRouteCreation, options.provisionToken).catch((error: unknown) => {
       try {
         reportError(describePushGatewayError(error));
       } catch {
@@ -109,6 +111,7 @@ async function handleRequest(
   response: ServerResponse,
   service: PushGatewayService,
   allowRouteCreation: (remoteAddress: string) => boolean,
+  provisionToken: string | undefined,
 ): Promise<void> {
   const pathname = new URL(request.url ?? "/", "http://localhost").pathname;
   if (request.method === "GET" && pathname === "/v1/health") {
@@ -117,6 +120,10 @@ async function handleRequest(
   }
 
   if (request.method === "POST" && pathname === "/v1/routes") {
+    if (provisionToken !== undefined && !matchesProvisionToken(bearerToken(request), provisionToken)) {
+      writeJson(response, 401, { error: "unauthorized" });
+      return;
+    }
     if (!allowRouteCreation(request.socket.remoteAddress ?? "unknown")) {
       writeJson(response, 429, { error: "rate_limited" });
       return;
@@ -205,6 +212,13 @@ async function readJson(request: IncomingMessage): Promise<Record<string, unknow
 function bearerToken(request: IncomingMessage): string | undefined {
   const authorization = request.headers.authorization;
   return authorization?.startsWith("Bearer ") ? authorization.slice("Bearer ".length) : undefined;
+}
+
+function matchesProvisionToken(provided: string | undefined, expected: string): boolean {
+  if (!provided) return false;
+  const providedBuffer = Buffer.from(provided);
+  const expectedBuffer = Buffer.from(expected);
+  return providedBuffer.length === expectedBuffer.length && timingSafeEqual(providedBuffer, expectedBuffer);
 }
 
 function readString(value: unknown): string {
