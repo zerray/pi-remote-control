@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { describe, expect, it } from "vitest";
@@ -12,6 +12,18 @@ describe("daemon config", () => {
   it("loads defaults when config.json does not exist", async () => {
     const root = await mkdtemp(join(tmpdir(), "pi-remote-control-config-"));
     try {
+      await expect(loadDaemonConfig(root)).resolves.toEqual({ bindAddress: DEFAULT_BIND_ADDRESS });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("leaves no partial config behind", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-remote-control-config-"));
+    try {
+      await saveDaemonConfig(root, { bindAddress: DEFAULT_BIND_ADDRESS });
+
+      await expect(readFile(join(root, "config.json.tmp"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
       await expect(loadDaemonConfig(root)).resolves.toEqual({ bindAddress: DEFAULT_BIND_ADDRESS });
     } finally {
       await rm(root, { recursive: true, force: true });

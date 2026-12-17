@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { DaemonConfig } from "./types.js";
 
@@ -22,5 +22,7 @@ export async function loadDaemonConfig(stateDir: string): Promise<DaemonConfig> 
 
 export async function saveDaemonConfig(stateDir: string, config: DaemonConfig): Promise<void> {
   const content = `${JSON.stringify(config, null, 2)}\n`;
-  await writeFile(join(stateDir, "config.json"), content, { mode: 0o600 });
+  const temporaryPath = join(stateDir, "config.json.tmp");
+  await writeFile(temporaryPath, content, { mode: 0o600 });
+  await rename(temporaryPath, join(stateDir, "config.json"));
 }
