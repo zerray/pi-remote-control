@@ -99,6 +99,22 @@ describe("daemon HTTP server", () => {
     });
   });
 
+  it("rejects oversized request bodies", async () => {
+    await withServer(async (baseUrl) => {
+      const response = await fetch(`${baseUrl}/v1/tui/sessions`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "a".repeat(9 * 1024 * 1024),
+      });
+
+      expect(response.status).toBe(413);
+      await expect(response.json()).resolves.toEqual({ error: "payload_too_large" });
+
+      const health = await fetch(`${baseUrl}/v1/health`);
+      expect(health.status).toBe(200);
+    });
+  });
+
   it("rejects unauthenticated project requests", async () => {
     await withServer(async (baseUrl) => {
       const response = await fetch(`${baseUrl}/v1/projects`);

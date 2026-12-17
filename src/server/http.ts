@@ -99,6 +99,7 @@ export type StartServerOptions = {
 };
 
 const DEFAULT_SESSION_SWEEP_INTERVAL_MS = 1_000;
+const MAX_REQUEST_BODY_BYTES = 8 * 1024 * 1024;
 
 type StreamHub = Map<string, Set<WebSocket>>;
 
@@ -155,6 +156,10 @@ function handleHttpRequestFailure(error: unknown, response: ServerResponse): voi
   if (response.headersSent || response.writableEnded || response.destroyed) return;
   if (error instanceof InvalidJsonBodyError) {
     writeJson(response, 400, { error: "invalid_json" });
+    return;
+  }
+  if (error instanceof PayloadTooLargeError) {
+    writeJson(response, 413, { error: "payload_too_large" });
     return;
   }
   if (isClientAbortError(error)) {
@@ -1143,9 +1148,29 @@ class InvalidJsonBodyError extends Error {
   }
 }
 
+class PayloadTooLargeError extends Error {
+  constructor() {
+    super("payload_too_large");
+    this.name = "PayloadTooLargeError";
+  }
+}
+
 async function readJsonBody(request: IncomingMessage): Promise<unknown> {
-  let body = "";
-  for await (const chunk of request) body += String(chunk);
+  const chunks: Buffer[] = [];
+  let receivedBytes = 0;
+  for await (const chunk of request) {
+    const buffer = Buffer.from(chunk as Buffer);
+    receivedBytes += buffer.length;
+    // shortcut: the rest of an oversized body is drained, not disconnected, so the
+    // client finishes sending and can read the 413; upgrade if slow uploads matter.
+    if (receivedBytes > MAX_REQUEST_BODY_BYTES) {
+      chunks.length = 0;
+      continue;
+    }
+    chunks.push(buffer);
+  }
+  if (receivedBytes > MAX_REQUEST_BODY_BYTES) throw new PayloadTooLargeError();
+  const body = Buffer.concat(chunks).toString("utf8");
   if (!body) return {};
   try {
     return JSON.parse(body);

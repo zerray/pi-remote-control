@@ -142,6 +142,42 @@ describe("daemon CLI", () => {
     expect(lines).toEqual(["pi-remote-control is already running"]);
   });
 
+  it("releases the daemon lock when startup fails", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-remote-control-cli-"));
+    const store = () => ({
+      close: () => undefined,
+      authenticateToken: async () => false,
+      createPairingCode: async () => ({ pairCode: "123456", expiresAt: "2026-05-09T00:01:00.000Z" }),
+      claimPairingCode: async () => undefined,
+    });
+    try {
+      await expect(main(["start", "--state-dir", root], {
+        loadConfig: async () => ({ bindAddress: "127.0.0.1:0" }),
+        saveConfig: async () => undefined,
+        openStore: store,
+        startServer: async () => {
+          throw new Error("bind failed");
+        },
+        writeLine: () => undefined,
+      })).rejects.toThrow("bind failed");
+
+      await expect(readFile(join(root, "daemon.lock"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+
+      const code = await main(["start", "--state-dir", root], {
+        loadConfig: async () => ({ bindAddress: "127.0.0.1:0" }),
+        saveConfig: async () => undefined,
+        openStore: store,
+        startServer: async () => ({ address: "127.0.0.1:9999", close: async () => undefined }),
+        waitForShutdown: async () => undefined,
+        writeLine: () => undefined,
+      });
+
+      expect(code).toBe(0);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("starts with a daemon-side session name generator", async () => {
     let startOptions: Parameters<NonNullable<CliDependencies["startServer"]>>[0] | undefined;
     const generator = vi.fn(async () => "Generated title");
