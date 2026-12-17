@@ -1,4 +1,4 @@
-import { randomBytes, scrypt, scryptSync, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, scrypt, scryptSync, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 
 export type IssuedDeviceToken = {
@@ -11,6 +11,10 @@ export function issueDeviceToken(): IssuedDeviceToken {
   const salt = randomBytes(16).toString("base64url");
   const derived = scryptSync(rawToken, salt, 32).toString("base64url");
   return { rawToken, tokenHash: `scrypt:${salt}:${derived}` };
+}
+
+export function deviceTokenDigest(rawToken: string): string {
+  return createHash("sha256").update(rawToken).digest("hex");
 }
 
 export async function hashDeviceToken(rawToken: string, salt = randomBytes(16).toString("base64url")): Promise<string> {
