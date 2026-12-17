@@ -683,6 +683,30 @@ describe("remote control extension", () => {
     ]);
   });
 
+  it("does not leave forwarding rejections unhandled when the daemon dies", async () => {
+    const { pi, commands, handlers } = createFakePi();
+    const { ctx } = createContext();
+    ctx.sessionManager.getEntries = () => [
+      { type: "message", id: "entry_1", timestamp: "2026-05-09T00:00:00.000Z", message: { role: "assistant", timestamp: 1778284800000, content: [{ type: "text", text: "hello" }] } },
+    ];
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ session: { id: "sess_pi_1" } }), { status: 200 })));
+    remoteControlExtension(pi as never);
+    await commands.find((command) => command.name === "remote-control")!.handler("", ctx);
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("fetch failed"); }));
+
+    const spy = vi.fn();
+    process.on("unhandledRejection", spy);
+    try {
+      handlers.get("message_update")?.({ type: "message_update", message: { role: "assistant", timestamp: 1778284800000, content: [{ type: "text", text: "hello" }] }, assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "hello" } }, ctx);
+      await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", spy);
+    }
+  });
+
   it("forwards runtime status changes while remote control is active", async () => {
     const { pi, commands, handlers } = createFakePi();
     const entries = [{ type: "message", message: { role: "assistant" }, usage: { input: 1, output: 0, cacheRead: 0, cacheWrite: 0, cost: { total: 0.01 } } }];
