@@ -94,11 +94,16 @@ export type StartServerOptions = {
   sessionService?: SessionService;
   activeSessions?: ActiveSessionRegistry;
   pairService?: PairService;
+  // Pairing codes are 6 digits, so unlimited claims are a brute-force oracle.
+  pairClaimLimit?: { attempts: number; windowMs: number };
   notifyAgentSettlement?: (settlement: AgentSettlement) => Promise<void>;
   sessionSweepIntervalMs?: number;
 };
 
 const DEFAULT_SESSION_SWEEP_INTERVAL_MS = 1_000;
+const DEFAULT_PAIR_CLAIM_LIMIT = { attempts: 10, windowMs: 300_000 };
+
+type PairClaimFailures = Map<string, number[]>;
 
 type StreamHub = Map<string, Set<WebSocket>>;
 
@@ -110,8 +115,9 @@ export function bindAddressesForConfig(bindAddress: string): string[] {
 
 export async function startDaemonServer(options: StartServerOptions): Promise<DaemonServer> {
   const streamHub: StreamHub = new Map();
+  const pairClaimFailures: PairClaimFailures = new Map();
   const webSockets = new WebSocketServer({ noServer: true });
-  const servers = bindAddressesForConfig(options.config.bindAddress).map(() => createHttpServer(options, streamHub, webSockets));
+  const servers = bindAddressesForConfig(options.config.bindAddress).map(() => createHttpServer(options, streamHub, webSockets, pairClaimFailures));
   const bindAddresses = bindAddressesForConfig(options.config.bindAddress);
   const sweepTimer = options.activeSessions
     ? setInterval(() => closeSessions(options.activeSessions!.pruneInactiveSessions(), streamHub), options.sessionSweepIntervalMs ?? DEFAULT_SESSION_SWEEP_INTERVAL_MS)
@@ -134,9 +140,9 @@ export async function startDaemonServer(options: StartServerOptions): Promise<Da
   };
 }
 
-function createHttpServer(options: StartServerOptions, streamHub: StreamHub, webSockets: WebSocketServer): Server {
+function createHttpServer(options: StartServerOptions, streamHub: StreamHub, webSockets: WebSocketServer, pairClaimFailures: PairClaimFailures): Server {
   const server = createServer((request, response) => {
-    void handleHttpRequest(request, response, options, streamHub).catch((error: unknown) => {
+    void handleHttpRequest(request, response, options, streamHub, pairClaimFailures).catch((error: unknown) => {
       handleHttpRequestFailure(error, response);
     });
   });
@@ -192,6 +198,7 @@ async function handleHttpRequest(
   response: ServerResponse,
   options: StartServerOptions,
   streamHub: StreamHub,
+  pairClaimFailures: PairClaimFailures,
 ): Promise<void> {
   const url = new URL(request.url ?? "/", "http://localhost");
   const pathname = url.pathname;
@@ -374,11 +381,21 @@ async function handleHttpRequest(
   }
 
   if (request.method === "POST" && pathname === "/v1/pair/claim") {
+    const source = request.socket.remoteAddress ?? "unknown";
+    const { attempts, windowMs } = options.pairClaimLimit ?? DEFAULT_PAIR_CLAIM_LIMIT;
+    const failures = (pairClaimFailures.get(source) ?? []).filter((at) => Date.now() - at < windowMs);
+    pairClaimFailures.set(source, failures);
     try {
       const body = (await readJsonBody(request)) as PairClaimRequest;
+      if (failures.length >= attempts) {
+        writeJson(response, 429, { error: "too_many_pairing_attempts" });
+        return;
+      }
       const result = await options.pairService?.claimPairingCode(body);
+      pairClaimFailures.delete(source);
       writeJson(response, 200, result ?? { error: "pairing_unavailable" });
     } catch (error) {
+      failures.push(Date.now());
       if (error instanceof Error && error.message === "Invalid or expired pairing code") {
         writeJson(response, 400, { error: "invalid_pairing_code" });
       } else {
