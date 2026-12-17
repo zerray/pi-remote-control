@@ -30,6 +30,10 @@ describe("UI prompts", () => {
     expect(buildUiPrompt({ kind: "editor", title: "Plan", prefill: "x".repeat(65_537) }, "uip_1", createdAt)).toBeUndefined();
   });
 
+  it("does not publish a truncated confirm", () => {
+    expect(buildUiPrompt({ kind: "confirm", title: "Push?", message: "x".repeat(5_000) }, "uip_1", createdAt)).toBeUndefined();
+  });
+
   it("re-reduces control-interface prompts and drops unknown fields and kinds", () => {
     expect(reduceUiPrompt({ promptId: "uip_1", kind: "confirm", title: "Push?", message: "ok", extra: "secret", createdAt })).toEqual({ promptId: "uip_1", kind: "confirm", title: "Push?", message: "ok", createdAt });
     expect(reduceUiPrompt({ promptId: "uip_1", kind: "custom", title: "x", createdAt })).toBeUndefined();

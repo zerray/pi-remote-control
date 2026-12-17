@@ -46,7 +46,11 @@ export function buildUiPrompt(spec: UiPromptSpec, promptId: string, createdAt: I
     if (spec.options.length > UI_PROMPT_OPTION_LIMIT) clip.markTruncated();
     prompt.options = spec.options.slice(0, UI_PROMPT_OPTION_LIMIT).map((option, index) => ({ optionId: optionIdForIndex(index), label: clip(String(option)) }));
   }
-  if (spec.kind === "confirm") prompt.message = clip(stringOr(spec.message, ""));
+  // A confirm the phone cannot fully show must never be answerable remotely; a clipped select keeps its options.
+  if (spec.kind === "confirm") {
+    prompt.message = clip(stringOr(spec.message, ""));
+    if (clip.truncated) return undefined;
+  }
   if (spec.kind === "input" && typeof spec.placeholder === "string") prompt.placeholder = clip(spec.placeholder);
   if (spec.kind === "editor" && typeof spec.prefill === "string") {
     if (spec.prefill.length > UI_PROMPT_TEXT_LIMIT) return undefined;

@@ -584,6 +584,15 @@ async function handleHttpRequest(
     const sessionId = decodeURIComponent(compactMatch[1] ?? "");
     const requestId = nextRequestId();
     if (options.activeSessions) {
+      const state = options.activeSessions.getSessionState(sessionId, { messageLimit: 1 });
+      if (!state) {
+        writeJson(response, 409, { error: "session_not_active" });
+        return;
+      }
+      if (state.isStreaming) {
+        writeJson(response, 409, { error: "session_busy" });
+        return;
+      }
       if (!options.activeSessions.enqueueCommand(sessionId, { type: "remote_compact", requestId })) {
         writeJson(response, 409, { error: "session_not_active" });
         return;

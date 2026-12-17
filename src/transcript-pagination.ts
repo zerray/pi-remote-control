@@ -15,16 +15,19 @@ export class InvalidTranscriptCursorError extends Error {
   }
 }
 
-export function encodeTranscriptCursor(createdAt: string): string {
-  return Buffer.from(createdAt, "utf8").toString("base64url");
+export type TranscriptCursor = { createdAt: string; id: string };
+
+export function encodeTranscriptCursor(createdAt: string, id: string): string {
+  return Buffer.from(`${createdAt}\u0000${id}`, "utf8").toString("base64url");
 }
 
-export function decodeTranscriptCursor(cursor: string): string {
+export function decodeTranscriptCursor(cursor: string): TranscriptCursor {
   try {
     if (!/^[A-Za-z0-9_-]+$/.test(cursor)) throw new InvalidTranscriptCursorError();
     const decoded = Buffer.from(cursor, "base64url").toString("utf8");
-    if (!decoded || Number.isNaN(Date.parse(decoded)) || encodeTranscriptCursor(decoded) !== cursor) throw new InvalidTranscriptCursorError();
-    return decoded;
+    const [createdAt, id, ...rest] = decoded.split("\u0000");
+    if (!createdAt || !id || rest.length > 0 || Number.isNaN(Date.parse(createdAt)) || encodeTranscriptCursor(createdAt, id) !== cursor) throw new InvalidTranscriptCursorError();
+    return { createdAt, id };
   } catch (error) {
     if (error instanceof InvalidTranscriptCursorError) throw error;
     throw new InvalidTranscriptCursorError();
@@ -36,13 +39,18 @@ export function recentTranscriptWindow(messages: TranscriptMessage[], limit: num
 }
 
 export function olderTranscriptPage(messages: TranscriptMessage[], beforeCursor: string, limit: number): TranscriptPage {
-  const beforeCreatedAt = decodeTranscriptCursor(beforeCursor);
+  const cursor = decodeTranscriptCursor(beforeCursor);
   const normalizedMessages = normalizeMessages(messages);
-  if (!normalizedMessages.some((message) => message.createdAt === beforeCreatedAt)) throw new InvalidTranscriptCursorError();
+  if (!normalizedMessages.some((message) => message.id === cursor.id && message.createdAt === cursor.createdAt)) throw new InvalidTranscriptCursorError();
   return pageFromCandidates(
-    normalizedMessages.filter((message) => message.createdAt < beforeCreatedAt),
+    normalizedMessages.filter((message) => compareToCursor(message, cursor) < 0),
     limit,
   );
+}
+
+// Messages sharing a createdAt would otherwise be skipped, so the cursor carries the id as the tie-breaker.
+function compareToCursor(message: TranscriptMessage, cursor: TranscriptCursor): number {
+  return message.createdAt.localeCompare(cursor.createdAt) || message.id.localeCompare(cursor.id);
 }
 
 function pageFromCandidates(candidates: TranscriptMessage[], limit: number): TranscriptPage {
@@ -51,7 +59,7 @@ function pageFromCandidates(candidates: TranscriptMessage[], limit: number): Tra
   const hasOlderMessages = start > 0;
   return {
     messages: withToolCallParents(primaryMessages, candidates),
-    olderMessagesCursor: hasOlderMessages && primaryMessages[0] ? encodeTranscriptCursor(primaryMessages[0].createdAt) : null,
+    olderMessagesCursor: hasOlderMessages && primaryMessages[0] ? encodeTranscriptCursor(primaryMessages[0].createdAt, primaryMessages[0].id) : null,
     hasOlderMessages,
   };
 }
