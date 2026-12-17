@@ -1,3 +1,4 @@
+import { previewUnknownStrings } from "./transcript-preview.js";
 import { asRecord, readString, readTimestamp, transcriptMessageFromPiMessage } from "./transcript-message.js";
 import type { TranscriptContentBlock, TranscriptStreamEvent } from "./types.js";
 
@@ -26,22 +27,27 @@ export function normalizeTuiEvent(event: unknown): TranscriptStreamEvent[] {
     case "tool_execution_start": {
       const toolCallId = readString(record.toolCallId);
       const toolName = readString(record.toolName);
-      return toolCallId && toolName ? [{ type: "tool_execution_start", toolCallId, toolName, args: record.args }] : [];
+      return toolCallId && toolName ? [{ type: "tool_execution_start", toolCallId, toolName, args: clipPayload(record.args) }] : [];
     }
     case "tool_execution_update": {
       const toolCallId = readString(record.toolCallId);
       const toolName = readString(record.toolName);
-      return toolCallId && toolName ? [{ type: "tool_execution_update", toolCallId, toolName, partialResult: record.partialResult }] : [];
+      return toolCallId && toolName ? [{ type: "tool_execution_update", toolCallId, toolName, partialResult: clipPayload(record.partialResult) }] : [];
     }
     case "tool_execution_end": {
       const toolCallId = readString(record.toolCallId);
       const toolName = readString(record.toolName);
       if (!toolCallId || !toolName) return [];
-      return [{ type: "tool_execution_end", toolCallId, toolName, result: record.result, isError: record.isError === true }];
+      return [{ type: "tool_execution_end", toolCallId, toolName, result: clipPayload(record.result), isError: record.isError === true }];
     }
     default:
       return [];
   }
+}
+
+// Tool payloads otherwise reach iOS unbounded; one large result can swamp the WebSocket.
+function clipPayload(value: unknown): unknown {
+  return previewUnknownStrings(value).value;
 }
 
 function normalizeMessageUpdate(record: Record<string, unknown>): TranscriptStreamEvent[] {

@@ -97,6 +97,19 @@ describe("TUI event transcript stream normalization", () => {
     ]);
   });
 
+  it("clips oversized tool output", () => {
+    const events = normalizeTuiEvent({
+      type: "tool_execution_end",
+      toolCallId: "call_1",
+      toolName: "bash",
+      result: { content: [{ type: "text", text: "x".repeat(50_000) }] },
+      isError: false,
+    });
+
+    expect(events.map((event) => event.type)).toEqual(["tool_execution_end"]);
+    expect(JSON.stringify(events).length).toBeLessThan(20_000);
+  });
+
   it("ignores events without public stream representation", () => {
     expect(normalizeTuiEvent({ type: "agent_start" })).toEqual([]);
   });
