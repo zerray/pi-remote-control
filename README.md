@@ -56,6 +56,7 @@ PI_PUSH_GATEWAY_STATE_DIR
 PI_PUSH_GATEWAY_BIND              # optional; defaults to 127.0.0.1:17473
 PI_PUSH_GATEWAY_MAX_PER_HOUR      # optional; defaults to 20 notifications per route
 PI_PUSH_GATEWAY_MAX_ROUTE_CREATIONS_PER_HOUR # optional; defaults to 20 per source IP
+PI_PUSH_GATEWAY_PROVISION_TOKEN   # optional; when set, POST /v1/routes requires it as a bearer token
 ```
 
 Terminate with `SIGINT` or `SIGTERM`. The state directory contains `push-gateway.sqlite` and must be backed up and restricted to the provider account.

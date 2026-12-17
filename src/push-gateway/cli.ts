@@ -30,6 +30,7 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<number
   const server = await startPushGatewayServer({
     bindAddress: env.PI_PUSH_GATEWAY_BIND ?? "127.0.0.1:17473",
     service,
+    provisionToken: env.PI_PUSH_GATEWAY_PROVISION_TOKEN,
     maxRouteCreationsPerHour: Number.parseInt(env.PI_PUSH_GATEWAY_MAX_ROUTE_CREATIONS_PER_HOUR ?? "20", 10),
   });
   console.log(`pi-relay-push-gateway listening on http://${server.address}`);
