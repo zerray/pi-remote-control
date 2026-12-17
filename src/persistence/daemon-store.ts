@@ -44,9 +44,13 @@ export function openDaemonStore(stateDir: string): DaemonStore {
         .get(hashPairingCode(rawCode)) as PairingCode | undefined;
       if (!row || !canClaimPairingCode(row, rawCode, now)) return undefined;
 
+      // Conditional update makes the consumption atomic: a concurrent claim that
+      // already consumed the code changes zero rows and must not get a token.
+      const consumed = database.prepare("update pairing_codes set consumed_at = ? where id = ? and consumed_at is null").run(now.toISOString(), row.id);
+      if (Number(consumed.changes) === 0) return undefined;
+
       const token = issueDeviceToken();
       const deviceId = `dev_${Date.now().toString(36)}`;
-      database.prepare("update pairing_codes set consumed_at = ? where id = ?").run(now.toISOString(), row.id);
       database
         .prepare("insert into devices (id, name, token_hash, created_at, last_seen_at, revoked_at) values (?, ?, ?, ?, null, null)")
         .run(deviceId, deviceName, token.tokenHash, now.toISOString());

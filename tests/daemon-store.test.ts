@@ -19,6 +19,23 @@ describe("daemon store", () => {
     }
   });
 
+  it("consumes a pairing code atomically", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-remote-control-store-"));
+    try {
+      const store = openDaemonStore(root);
+      const pair = await store.createPairingCode(new Date("2026-05-09T00:00:00.000Z"), 60_000);
+
+      const claims = await Promise.all([
+        store.claimPairingCode(pair.pairCode, "iPhone", new Date("2026-05-09T00:00:30.000Z")),
+        store.claimPairingCode(pair.pairCode, "iPad", new Date("2026-05-09T00:00:30.000Z")),
+      ]);
+      expect(claims.filter(Boolean)).toHaveLength(1);
+      store.close();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("authenticates claimed device tokens", async () => {
     const root = await mkdtemp(join(tmpdir(), "pi-remote-control-store-"));
     try {

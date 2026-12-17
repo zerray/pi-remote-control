@@ -2495,6 +2495,69 @@ describe("daemon HTTP server", () => {
     });
   });
 
+  it("rate limits repeated failed pairing claims", async () => {
+    await withServer(
+      async (baseUrl) => {
+        const claim = () => fetch(`${baseUrl}/v1/pair/claim`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ pairCode: "000000", deviceName: "iPhone" }),
+        });
+
+        await expect(claim().then((response) => response.status)).resolves.toBe(400);
+        await expect(claim().then((response) => response.status)).resolves.toBe(400);
+        const limited = await claim();
+        expect(limited.status).toBe(429);
+        await expect(limited.json()).resolves.toEqual({ error: "too_many_pairing_attempts" });
+      },
+      {
+        pairClaimLimit: { attempts: 2, windowMs: 60_000 },
+        pairService: {
+          claimPairingCode: async () => {
+            throw new Error("Invalid or expired pairing code");
+          },
+        },
+      },
+    );
+  });
+
+  it("still pairs a legitimate device", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-remote-control-pair-limit-"));
+    const store = openDaemonStore(root);
+    try {
+      await withServer(
+        async (baseUrl) => {
+          const claim = async () => {
+            const codeBody = await store.createPairingCode(new Date("2026-05-09T00:00:00.000Z"), 60_000);
+            const response = await fetch(`${baseUrl}/v1/pair/claim`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ pairCode: codeBody.pairCode, deviceName: "iPhone" }),
+            });
+            return response.json() as Promise<{ token: string }>;
+          };
+
+          await expect(claim()).resolves.toEqual({ deviceId: expect.stringMatching(/^dev_/), token: expect.stringMatching(/^prd_/), daemonName: "pi-remote-control" });
+          await expect(claim()).resolves.toEqual({ deviceId: expect.stringMatching(/^dev_/), token: expect.stringMatching(/^prd_/), daemonName: "pi-remote-control" });
+        },
+        {
+          pairClaimLimit: { attempts: 1, windowMs: 60_000 },
+          authenticateToken: (token) => store.authenticateToken(token),
+          pairService: {
+            claimPairingCode: async (request) => {
+              const claimed = await store.claimPairingCode(request.pairCode, request.deviceName, new Date("2026-05-09T00:00:30.000Z"));
+              if (!claimed) throw new Error("Invalid or expired pairing code");
+              return claimed;
+            },
+          },
+        },
+      );
+    } finally {
+      store.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("returns 400 for invalid pairing claims", async () => {
     await withServer(
       async (baseUrl) => {
