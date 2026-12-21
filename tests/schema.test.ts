@@ -22,4 +22,11 @@ describe("database schema", () => {
     expect(sql).toContain("device_push_routes");
     expect(sql).toContain("schema_version', '2");
   });
+
+  it("migrates version 2 to 3 and adds token_digest", () => {
+    const sql = migrateSchemaSql(2, 3).join("\n");
+    expect(sql).toContain("alter table devices add column token_digest text");
+    expect(sql).toContain("create unique index if not exists devices_token_digest");
+    expect(sql).toContain("schema_version', '3");
+  });
 });

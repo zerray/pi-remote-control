@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { createPairingCode, hashPairingCode, canClaimPairingCode } from "../auth/pairing.js";
-import { issueDeviceToken, verifyDeviceToken } from "../auth/tokens.js";
+import { deviceTokenDigest, issueDeviceToken, verifyDeviceToken } from "../auth/tokens.js";
 import type { PairClaimResponse, PairCodeResponse } from "../server/http.js";
 import type { DevicePushRoute, PairingCode } from "../types.js";
 import { migrateSchemaSql } from "./schema.js";
@@ -24,6 +24,23 @@ export function openDaemonStore(stateDir: string): DaemonStore {
     ? Number.parseInt((database.prepare("select value from meta where key = 'schema_version'").get() as { value?: string } | undefined)?.value ?? "0", 10)
     : 0;
   for (const sql of migrateSchemaSql(Number.isFinite(storedVersion) ? storedVersion : 0)) database.exec(sql);
+
+  // scrypt-verify at most one row when the digest matches; rows paired before the
+  // token_digest column existed have no digest and are still scanned.
+  async function findDevice(rawToken: string): Promise<{ id: string } | undefined> {
+    const byDigest = database
+      .prepare("select id, token_hash as tokenHash from devices where revoked_at is null and token_digest = ?")
+      .get(deviceTokenDigest(rawToken)) as { id: string; tokenHash: string } | undefined;
+    if (byDigest) return (await verifyDeviceToken(rawToken, byDigest.tokenHash)) ? { id: byDigest.id } : undefined;
+
+    const legacy = database
+      .prepare("select id, token_hash as tokenHash from devices where revoked_at is null and token_digest is null")
+      .all() as Array<{ id: string; tokenHash: string }>;
+    for (const row of legacy) {
+      if (await verifyDeviceToken(rawToken, row.tokenHash)) return { id: row.id };
+    }
+    return undefined;
+  }
 
   return {
     close() {
@@ -48,25 +65,17 @@ export function openDaemonStore(stateDir: string): DaemonStore {
       const deviceId = `dev_${Date.now().toString(36)}`;
       database.prepare("update pairing_codes set consumed_at = ? where id = ?").run(now.toISOString(), row.id);
       database
-        .prepare("insert into devices (id, name, token_hash, created_at, last_seen_at, revoked_at) values (?, ?, ?, ?, null, null)")
-        .run(deviceId, deviceName, token.tokenHash, now.toISOString());
+        .prepare("insert into devices (id, name, token_hash, token_digest, created_at, last_seen_at, revoked_at) values (?, ?, ?, ?, ?, null, null)")
+        .run(deviceId, deviceName, token.tokenHash, deviceTokenDigest(token.rawToken), now.toISOString());
       return { deviceId, token: token.rawToken, daemonName: "pi-remote-control" };
     },
 
     async authenticateToken(rawToken: string): Promise<boolean> {
-      const rows = database.prepare("select token_hash as tokenHash from devices where revoked_at is null").all() as Array<{ tokenHash: string }>;
-      for (const row of rows) {
-        if (await verifyDeviceToken(rawToken, row.tokenHash)) return true;
-      }
-      return false;
+      return (await findDevice(rawToken)) !== undefined;
     },
 
     async resolveDeviceId(rawToken: string): Promise<string | undefined> {
-      const rows = database.prepare("select id, token_hash as tokenHash from devices where revoked_at is null").all() as Array<{ id: string; tokenHash: string }>;
-      for (const row of rows) {
-        if (await verifyDeviceToken(rawToken, row.tokenHash)) return row.id;
-      }
-      return undefined;
+      return (await findDevice(rawToken))?.id;
     },
 
     async upsertPushRoute(route: DevicePushRoute): Promise<void> {
