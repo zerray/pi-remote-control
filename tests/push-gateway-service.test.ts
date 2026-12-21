@@ -1,5 +1,6 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { describe, expect, it, vi } from "vitest";
 import { APNsProviderError } from "../src/push-gateway/apns.js";
@@ -54,6 +55,27 @@ describe("central Push Gateway service", () => {
       const route = await service.createRoute({ apnsDeviceToken: "01abff", daemonDeviceId: "dev_opaque", environment: "development" });
       await expect(service.notifySettlement(route.routeId, route.routeToken, { settlementId: "settle_1", projectId: "proj_1", sessionId: "sess_1" })).rejects.toThrow("Unregistered");
       await expect(service.notifySettlement(route.routeId, route.routeToken, { settlementId: "settle_2", projectId: "proj_1", sessionId: "sess_1" })).resolves.toBe("not_found");
+    } finally {
+      service.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("retries a settlement that was never delivered", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-push-gateway-undelivered-"));
+    const now = () => new Date("2026-05-09T00:00:00.000Z");
+    const databasePath = join(root, "gateway.sqlite");
+    const sendNotification = vi.fn(async () => undefined);
+    const service = createPushGatewayService({ databasePath, sendNotification, now });
+    try {
+      const route = await service.createRoute({ apnsDeviceToken: "01abff", daemonDeviceId: "dev_opaque", environment: "development" });
+      const database = new DatabaseSync(databasePath);
+      database.prepare("insert into push_settlements (route_id, settlement_id, created_at, delivered_at) values (?, ?, ?, null)")
+        .run(route.routeId, "settle_1", now().toISOString());
+      database.close();
+
+      await expect(service.notifySettlement(route.routeId, route.routeToken, { settlementId: "settle_1", projectId: "proj_1", sessionId: "sess_1" })).resolves.toBe("accepted");
+      expect(sendNotification).toHaveBeenCalledOnce();
     } finally {
       service.close();
       await rm(root, { recursive: true, force: true });

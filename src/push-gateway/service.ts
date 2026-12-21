@@ -17,6 +17,8 @@ export type APNsNotification = {
 
 export type PushGatewayRuntime = PushGatewayService & { close(): void };
 
+const UNDELIVERED_SETTLEMENT_TTL_MS = 10 * 60_000;
+
 type RouteRow = {
   routeId: string;
   routeTokenHash: string;
@@ -105,7 +107,7 @@ export function createPushGatewayService(options: {
       const route = readRoute(database, routeId);
       if (!route || route.revokedAt) return "not_found";
       if (!await verifyDeviceToken(routeToken, route.routeTokenHash)) return "unauthorized";
-      const duplicate = database.prepare("select 1 from push_settlements where route_id = ? and settlement_id = ?")
+      const duplicate = database.prepare("select 1 from push_settlements where route_id = ? and settlement_id = ? and delivered_at is not null")
         .get(routeId, settlement.settlementId);
       if (duplicate) return "duplicate";
 
@@ -115,7 +117,10 @@ export function createPushGatewayService(options: {
       if (Number(rate.count) >= maxNotificationsPerHour) return "rate_limited";
 
       const createdAt = now().toISOString();
-      database.prepare("insert into push_settlements (route_id, settlement_id, created_at, delivered_at) values (?, ?, ?, null)")
+      database.prepare("delete from push_settlements where delivered_at is null and created_at < ?")
+        .run(new Date(now().getTime() - UNDELIVERED_SETTLEMENT_TTL_MS).toISOString());
+      // Replacement, not a plain insert: a retry of a settlement left undelivered by a crashed attempt must win the (route_id, settlement_id) key.
+      database.prepare("insert or replace into push_settlements (route_id, settlement_id, created_at, delivered_at) values (?, ?, ?, null)")
         .run(routeId, settlement.settlementId, createdAt);
       try {
         await options.sendNotification({
