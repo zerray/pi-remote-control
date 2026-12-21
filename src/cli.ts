@@ -55,48 +55,51 @@ export async function main(argv = process.argv.slice(2), deps: CliDependencies =
     return 1;
   }
 
-  const loadedConfig = await (deps.loadConfig ?? loadDaemonConfig)(stateDir).catch(async (error) => {
-    if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") {
-      const config = defaultDaemonConfig();
-      await (deps.saveConfig ?? saveDaemonConfig)(stateDir, config);
-      return config;
-    }
-    throw error;
-  });
-  await (deps.saveConfig ?? saveDaemonConfig)(stateDir, loadedConfig);
-  const config = { ...loadedConfig, bindAddress: parsed.bindAddress ?? loadedConfig.bindAddress };
-  const devToken = env.PI_REMOTE_CONTROL_DEV_TOKEN;
-  const store = await (deps.openStore ?? openStore)(stateDir);
-  const piVersion = await (deps.getPiVersion ?? readInstalledPiVersion)();
-  const server = await (deps.startServer ?? startDaemonServer)({
-    stateDir,
-    config,
-    piVersion,
-    authenticateToken: devToken ? (token) => token === devToken || store.authenticateToken(token) : (token) => store.authenticateToken(token),
-    resolveDeviceId: (token) => store.resolveDeviceId(token),
-    pushRouteService: store,
-    notifyAgentSettlement: createPushSettlementNotifier({
-      gatewayBaseUrl: config.pushGatewayBaseUrl,
-      listEnabledPushRoutes: () => store.listEnabledPushRoutes(),
-    }),
-    activeSessions: createActiveSessionRegistry({ isProcessRunning, nameGenerator: (deps.createSessionNameGenerator ?? createLlmSessionNameGenerator)() }),
-    pairService: {
-      createPairingCode: () => store.createPairingCode(new Date(), 5 * 60_000),
-      claimPairingCode: async (request) => {
-        const claimed = await store.claimPairingCode(request.pairCode, request.deviceName, new Date());
-        if (!claimed) throw new Error("Invalid or expired pairing code");
-        return claimed;
+  try {
+    const loadedConfig = await (deps.loadConfig ?? loadDaemonConfig)(stateDir).catch(async (error) => {
+      if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") {
+        const config = defaultDaemonConfig();
+        await (deps.saveConfig ?? saveDaemonConfig)(stateDir, config);
+        return config;
+      }
+      throw error;
+    });
+    await (deps.saveConfig ?? saveDaemonConfig)(stateDir, loadedConfig);
+    const config = { ...loadedConfig, bindAddress: parsed.bindAddress ?? loadedConfig.bindAddress };
+    const devToken = env.PI_REMOTE_CONTROL_DEV_TOKEN;
+    const store = await (deps.openStore ?? openStore)(stateDir);
+    const piVersion = await (deps.getPiVersion ?? readInstalledPiVersion)();
+    const server = await (deps.startServer ?? startDaemonServer)({
+      stateDir,
+      config,
+      piVersion,
+      authenticateToken: devToken ? (token) => token === devToken || store.authenticateToken(token) : (token) => store.authenticateToken(token),
+      resolveDeviceId: (token) => store.resolveDeviceId(token),
+      pushRouteService: store,
+      notifyAgentSettlement: createPushSettlementNotifier({
+        gatewayBaseUrl: config.pushGatewayBaseUrl,
+        listEnabledPushRoutes: () => store.listEnabledPushRoutes(),
+      }),
+      activeSessions: createActiveSessionRegistry({ isProcessRunning, nameGenerator: (deps.createSessionNameGenerator ?? createLlmSessionNameGenerator)() }),
+      pairService: {
+        createPairingCode: () => store.createPairingCode(new Date(), 5 * 60_000),
+        claimPairingCode: async (request) => {
+          const claimed = await store.claimPairingCode(request.pairCode, request.deviceName, new Date());
+          if (!claimed) throw new Error("Invalid or expired pairing code");
+          return claimed;
+        },
       },
-    },
-  });
-  (deps.writeLine ?? console.log)(`pi-remote-control listening on http://${server.address}`);
-  if (devToken) (deps.writeLine ?? console.log)("dev token authentication is enabled");
+    });
+    (deps.writeLine ?? console.log)(`pi-remote-control listening on http://${server.address}`);
+    if (devToken) (deps.writeLine ?? console.log)("dev token authentication is enabled");
 
-  await (deps.waitForShutdown ?? waitForInterrupt)();
-  await server.close();
-  store.close();
-  await lock.release();
-  return 0;
+    await (deps.waitForShutdown ?? waitForInterrupt)();
+    await server.close();
+    store.close();
+    return 0;
+  } finally {
+    await lock.release();
+  }
 }
 
 async function pairCommand(args: string[], deps: CliDependencies, env: NodeJS.ProcessEnv): Promise<number> {
