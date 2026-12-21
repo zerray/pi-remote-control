@@ -48,7 +48,7 @@ function previewContentBlock(block: TranscriptContentBlock): TranscriptContentBl
   return truncated ? { ...block, arguments: value, argumentsTruncated: true, argumentsOriginalBytes: originalBytes } : { ...block, arguments: value };
 }
 
-function previewUnknownStrings(value: unknown): { value: unknown; truncated: boolean } {
+export function previewUnknownStrings(value: unknown): { value: unknown; truncated: boolean } {
   if (typeof value === "string") {
     const preview = previewString(value);
     return { value: preview.value, truncated: preview.truncated };
@@ -75,7 +75,7 @@ function previewUnknownStrings(value: unknown): { value: unknown; truncated: boo
   return { value, truncated: false };
 }
 
-function previewString(value: string): { value: string; truncated: false } | { value: string; truncated: true; originalBytes: number } {
+export function previewString(value: string): { value: string; truncated: false } | { value: string; truncated: true; originalBytes: number } {
   const originalBytes = Buffer.byteLength(value, "utf8");
   if (originalBytes <= INITIAL_WEBSOCKET_STRING_PREVIEW_BYTES) return { value, truncated: false };
   return { value: truncateUtf8(value, INITIAL_WEBSOCKET_STRING_PREVIEW_BYTES), truncated: true, originalBytes };
